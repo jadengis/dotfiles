@@ -73,7 +73,9 @@ T["node adapter maps to js-debug"] = function()
 end
 
 T["tsx resolves to the project's node_modules first"] = function()
-  local project = H.tmpdir({ ["node_modules/.bin/tsx"] = "#!/bin/sh" })
+  -- realpath: on macOS the temp dir is under /var, a symlink to /private/var,
+  -- and getcwd() in the child reports the resolved path
+  local project = vim.uv.fs_realpath(H.tmpdir({ ["node_modules/.bin/tsx"] = "#!/bin/sh" }))
   vim.fn.setfperm(project .. "/node_modules/.bin/tsx", "rwxr-xr-x")
   local resolve = [[require("dap").configurations.typescript[2].runtimeExecutable()]]
   eq(child.lua_get(resolve), "tsx")
