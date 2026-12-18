@@ -74,6 +74,14 @@ T["firestore rules load vim-firestore on demand"] = function()
   H.expect_no_errors(child)
 end
 
+T["dbml files get vim-dbml filetype and syntax"] = function()
+  child.cmd("edit " .. H.tmpdir() .. "/schema.dbml")
+  eq(child.lua_get "vim.bo.filetype", "dbml")
+  eq(child.lua_get "vim.b.current_syntax", "dbml")
+  eq(child.lua_get "vim.bo.commentstring", "// %s")
+  H.expect_no_errors(child)
+end
+
 T["format on save is off by default"] = function()
   eq(child.lua_get "vim.g.autoformat", false)
   eq(child.lua_get "vim.fn.exists(':Format')", 2)
