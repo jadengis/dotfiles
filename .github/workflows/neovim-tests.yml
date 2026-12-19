@@ -75,5 +75,8 @@ jobs:
           restore-keys: |
             neovim-tests-${{ runner.os }}-${{ env.NVIM_VERSION }}-
 
-      - name: Run tests
+      - name: Run config tests
         run: just test
+
+      - name: Run local plugin tests
+        run: just test-plugins

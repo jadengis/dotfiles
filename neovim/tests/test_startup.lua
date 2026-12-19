@@ -23,7 +23,9 @@ T["installed plugins match lazy-lock.json"] = function()
     local bad = {}
     for name, plugin in pairs(Config.plugins) do
       local info = Git.info(plugin.dir)
-      if not lock[name] then
+      if plugin._.is_local then
+        -- local `dir` plugins (e.g. local/worktrees.nvim) are never locked
+      elseif not lock[name] then
         table.insert(bad, name .. ": missing from lazy-lock.json")
       elseif not info or info.commit ~= lock[name].commit then
         table.insert(bad, ("%s: installed %s, locked %s"):format(name, info and info.commit or "nothing", lock[name].commit))

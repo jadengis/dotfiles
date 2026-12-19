@@ -20,3 +20,4 @@ _darcs
 ^/justfile
 ^/tests
 ^/\.tests
+^/\.config/nvim/local/[^/]+/tests

@@ -28,3 +28,6 @@ install: asdf::install backup::install cursor-agent::install git::install gnupg:
 
 # Run the neovim config tests (optionally only the given files, e.g. tests/test_lsp.lua)
 test *files: (neovim::test files)
+
+# Run the tests of the local neovim plugins (optionally only the given files)
+test-plugins *files: (neovim::test-plugins files)

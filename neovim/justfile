@@ -45,22 +45,34 @@ test *files: test-deps
     @TEST_FILES={{ quote(files) }} {{ test_env }} nvim --headless --noplugin -u tests/minimal_init.lua \
         -c "lua local f = vim.split(vim.env.TEST_FILES or '', ' ', { trimempty = true }); MiniTest.run(#f > 0 and { collect = { find_files = function() return f end } } or nil)"
 
+# Run the tests of the local plugins in .config/nvim/local/ (optionally only the given files)
+test-plugins *files: _mini-test
+    @TEST_FILES={{ quote(files) }} {{ test_env }} nvim --headless --noplugin -u tests/minimal_init.lua \
+        -c "lua local f = vim.split(vim.env.TEST_FILES or '', ' ', { trimempty = true }); if #f == 0 then f = vim.fn.glob('.config/nvim/local/*/tests/test_*.lua', true, true) end; MiniTest.run({ collect = { find_files = function() return f end } })"
+
 # Install mini.test, then plugins at their locked commits and treesitter parsers
-test-deps:
+test-deps: _mini-test
     #!/usr/bin/env bash
     set -euo pipefail
     test_dir={{ quote(test_dir) }}
     # Link the config in, but give the sandbox its own copy of the lockfile so
     # test runs can never rewrite the real one.
     rm -rf "$test_dir/config"
-    mkdir -p "$test_dir/config/nvim" "$test_dir/deps"
+    mkdir -p "$test_dir/config/nvim"
     ln -s "$PWD"/.config/nvim/* "$test_dir/config/nvim/"
     rm "$test_dir/config/nvim/lazy-lock.json"
     cp .config/nvim/lazy-lock.json "$test_dir/config/nvim/"
-    [ -d "$test_dir/deps/mini.test" ] || git clone --quiet --depth 1 --branch {{ mini_test_version }} \
-        https://github.com/nvim-mini/mini.test "$test_dir/deps/mini.test"
     echo "Syncing test plugins with lazy-lock.json..."
     {{ test_env }} nvim --headless -c "luafile tests/bootstrap.lua" >/dev/null
+
+# mini.test runs both suites; the local plugins need nothing else
+_mini-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    test_dir={{ quote(test_dir) }}
+    mkdir -p "$test_dir/deps"
+    [ -d "$test_dir/deps/mini.test" ] || git clone --quiet --depth 1 --branch {{ mini_test_version }} \
+        https://github.com/nvim-mini/mini.test "$test_dir/deps/mini.test"
 
 # Delete the test sandbox (plugins and parsers are reinstalled on the next run)
 test-clean:

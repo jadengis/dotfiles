@@ -24,6 +24,7 @@ Dependency installs use dnf on Linux (Fedora) and Homebrew on macOS (`[linux]`/`
 ### Testing
 - `just test` - Run the neovim config test suite (headless, sandboxed in `neovim/.tests/`)
 - `just test tests/test_lsp.lua` - Run only the given test files (paths relative to `neovim/`)
+- `just test-plugins` - Run the tests of the local plugins in `neovim/.config/nvim/local/` (also takes file paths)
 - `just neovim::test-clean` - Delete the test sandbox (plugins/parsers are reinstalled on the next run)
 
 Tests live in `neovim/tests/test_*.lua` ([mini.test](https://github.com/nvim-mini/mini.test)). Each case starts a child Neovim with the real config against the plugin commits in `lazy-lock.json`. After `:Lazy update`, run `just test` before committing the new lockfile. CI runs the same suite on changes under `neovim/` (`.github/workflows/neovim-tests.yml`).
@@ -59,6 +60,7 @@ Each tool configuration is organized as a separate "package" directory:
 ## Development Notes
 
 - Neovim plugin specs live in `neovim/.config/nvim/lua/plugins/` (one file per concern, loaded with lazy.nvim's `import`); per-server LSP settings live in `after/lsp/`
+- Self-contained local plugins live in `neovim/.config/nvim/local/<name>.nvim/` (loaded by a `dir =` spec in `lua/plugins/`, never in `lazy-lock.json`) with their own `tests/`, which `just test-plugins` runs and stow skips; `worktrees.nvim` (`<leader>gw`, `:Worktree`) switches between git worktrees
 - `neovim/justfile` installs external dependencies (`just neovim::install`) and runs the tests
 - Git configuration includes GPG signing and verbose commits
 - Taskwarrior setup includes systemd service configurations
