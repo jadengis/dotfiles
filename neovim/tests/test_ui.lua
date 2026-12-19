@@ -68,10 +68,11 @@ T["expected keymaps exist"] = function()
         " ff", " fg", " fb", " fh", " fr", " ft", " fs", " fd", " fk", " fu", " f.", " fp",
         " e", " gg", " gs", " gc", " gd", " gr", " gB",
         " tf", " uf", " ua", " uh", " ud", " uw",
-        " ac", " aa", " db", " dc", " ;", " <Space>",
+        " aa", " ac", " ag", " as", " aq", " ap", " at", " af", " ad", " ar",
+        " db", " dc", " ;", " <Space>",
         "grr", "<S-Q>", "<Esc>", "<C-H>", "<C-L>", "<S-L>", "<S-H>",
       },
-      x = { " fw" },
+      x = { " fw", " aq", " at", " av", " ap" },
     }
     -- keys = {...} on lazy specs are stubs until first use; maparg still sees them
     local missing = {}

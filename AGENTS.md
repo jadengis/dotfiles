@@ -39,7 +39,6 @@ Tests live in `neovim/tests/test_*.lua` ([mini.test](https://github.com/nvim-min
 Each tool configuration is organized as a separate "package" directory:
 - `asdf/` - Version manager tool versions (.tool-versions)
 - `backup/` - restic backups of `~/Mail`, pass and gnupg to the second disk (`/mnt/backup`); daily backup + weekly check timers, `just backup::disk-setup` / `init` for first-time setup
-- `cursor-agent/` - Cursor agent worker (systemd user service)
 - `git/` - Git configuration (.gitconfig with GPG signing enabled)
 - `gnupg/` - gpg-agent configuration
 - `mutt/` - Email: mbsync syncs Fastmail into a two-way mirror (`~/Mail/Fastmail`) and a pull-only archive (`~/Mail/Vault`), notmuch indexes both, neomutt reads the mirror (`mail-vault` opens the archive read-only), msmtp sends. The app password lives in pass (`just mutt::secrets`), never in the repo

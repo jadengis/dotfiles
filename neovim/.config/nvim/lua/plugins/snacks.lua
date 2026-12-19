@@ -21,10 +21,20 @@ local M = {
     picker = {
       enabled = true,
       ui_select = true,                -- vim.ui.select
+      actions = {
+        -- send the selected files / grep hits to the attached AI CLI (sidekick.lua)
+        sidekick_send = function(...) return require("sidekick.cli.picker.snacks").send(...) end,
+      },
       win = {
         input = {
           keys = {
             ["<C-x>"] = { "edit_split", mode = { "i", "n" } }, -- telescope muscle memory
+            ["<a-a>"] = { "sidekick_send", mode = { "n", "i" } },
+          },
+        },
+        list = {
+          keys = {
+            ["<a-a>"] = "sidekick_send", -- explorer keeps focus in the list
           },
         },
       },
