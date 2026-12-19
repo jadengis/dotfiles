@@ -24,6 +24,8 @@ M.config = {
   tags = {
     { pattern = "/%.claude/worktrees/", name = "claude" },
     { pattern = "/%.cursor/worktrees/", name = "cursor" },
+    { pattern = "/%.gemini/antigravity/worktrees/", name = "antigravity" },
+    { pattern = "/%.gemini/worktrees/", name = "gemini" },
     { pattern = "/%.grok/", name = "grok" },
   },
   lsp_cleanup = true,

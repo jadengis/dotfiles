@@ -1,7 +1,7 @@
 # worktrees.nvim
 
 Jump between the git worktrees of a repository, such as the ones Claude Code,
-Cursor or other agents create per session.
+Cursor, Antigravity, Gemini CLI or other agents create per session.
 
 - **switch**: re-root the editor in another worktree. Open files of the current
   worktree are closed and reopened at the same paths in the new one, the cursor
@@ -64,6 +64,8 @@ require("worktrees").setup({
   tags = {
     { pattern = "/%.claude/worktrees/", name = "claude" },
     { pattern = "/%.cursor/worktrees/", name = "cursor" },
+    { pattern = "/%.gemini/antigravity/worktrees/", name = "antigravity" },
+    { pattern = "/%.gemini/worktrees/", name = "gemini" },
     { pattern = "/%.grok/", name = "grok" },
   },
   -- Stop language servers rooted in the old worktree once they have no buffers.

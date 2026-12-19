@@ -152,6 +152,19 @@ T["list() marks the current worktree and tags agent worktrees"] = function()
   eq({ list.main.current, list["claude/feat"].current, list.sibling.current }, { false, true, false })
 end
 
+T["list() tags Antigravity and Gemini worktrees"] = function()
+  git(r.main, "worktree", "add", "-q", "-b", "agy_feat", r.base .. "/.gemini/antigravity/worktrees/repo/agy_feat")
+  git(r.main, "worktree", "add", "-q", "-b", "gemini/feat", r.main .. "/.gemini/worktrees/feat")
+
+  local tags = {}
+  for _, wt in ipairs(child.lua "return require('worktrees').list()") do
+    tags[wt.branch] = wt.tag
+  end
+  eq(tags.agy_feat, "antigravity")
+  eq(tags["gemini/feat"], "gemini")
+  eq(tags.sibling, nil)
+end
+
 T["switch()"] = MiniTest.new_set()
 
 T["switch()"]["re-roots the editor and reopens the open files there"] = function()
