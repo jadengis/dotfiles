@@ -12,6 +12,12 @@ Cursor, Antigravity, Gemini CLI or other agents create per session.
   showing the current file's copy there. Nothing else changes.
 - **diff**: `:vertical diffsplit` the current file against its copy in another
   worktree.
+- **remove**: remove a worktree (and its merged branch), switching back to the
+  main worktree first if it is the current one.
+- **cleanup**: find worktrees whose commits are already merged into the base
+  branch (including fast-forward, regular, rebased, and squash merges) plus any
+  prunable worktrees, skip locked or dirty ones, confirm, and remove them along
+  with their merged branches.
 
 Worktrees are listed with `git worktree list --porcelain -z` (git 2.36+), so
 nested worktrees (`.claude/worktrees/…`), sibling directories, detached,
@@ -28,6 +34,8 @@ so whichever picker replaces it (snacks, telescope, fzf-lua) is used.
     { "<leader>gw", function() require("worktrees").pick() end, desc = "Switch worktree" },
     { "<leader>gW", function() require("worktrees").pick("tab") end, desc = "Open worktree in tab" },
     { "<leader>gD", function() require("worktrees").pick("diff") end, desc = "Diff file against worktree" },
+    { "<leader>gx", function() require("worktrees").pick("remove") end, desc = "Remove worktree" },
+    { "<leader>gX", function() require("worktrees").cleanup() end, desc = "Clean up merged worktrees" },
   },
   opts = {},
 }
@@ -40,6 +48,8 @@ so whichever picker replaces it (snacks, telescope, fzf-lua) is used.
 :Worktree {target}             switch to {target}
 :Worktree tab [{target}]       open {target} (or pick one) in a new tab
 :Worktree diff [{target}]      diff the current file against {target}
+:Worktree remove [{target}]    remove {target} (or pick one); :Worktree! forces
+:Worktree cleanup [{base}]     clean up merged worktrees; :Worktree! skips confirmation
 ```
 
 `{target}` is a path, a branch name, a full ref or the worktree's directory
@@ -49,11 +59,14 @@ name, and completes with `<Tab>`.
 
 ```lua
 local worktrees = require("worktrees")
-worktrees.pick(action?)   -- "switch" (default), "tab" or "diff"
-worktrees.switch(target)  -- target: path, branch, dir name or a list() entry
+worktrees.pick(action?, opts?)   -- "switch" (default), "tab", "diff" or "remove"
+worktrees.switch(target)         -- target: path, branch, dir name or a list() entry
 worktrees.tab(target)
 worktrees.diff(target)
-worktrees.list()          -- entries with path, branch, head, current, tag, …
+worktrees.remove(target, opts?)  -- opts: { force, delete_branch, confirm }
+worktrees.merged(opts?)          -- { base, removable, skipped }
+worktrees.cleanup(opts?)         -- opts: { base, confirm, delete_branch }
+worktrees.list()                 -- entries with path, branch, head, current, tag, …
 ```
 
 ## Options
@@ -70,11 +83,17 @@ require("worktrees").setup({
   },
   -- Stop language servers rooted in the old worktree once they have no buffers.
   lsp_cleanup = true,
+  -- Base branch/ref for cleanup(); nil auto-detects origin/HEAD, main, master, etc.
+  base_branch = nil,
+  -- Delete a worktree's local branch when removing/cleaning it up.
+  delete_branch = true,
   -- Called before the old worktree's buffers are closed (cwd is still the old one).
   on_leave = nil, -- fun(ev: { from, to, dir, files })
   -- Called after the cd. Return true if you restored the editor yourself
   -- (e.g. a session), so the open files are not reopened.
   on_enter = nil, -- fun(ev): boolean?
+  -- Called after a worktree has been removed.
+  on_remove = nil, -- fun(wt)
 })
 ```
 

@@ -10,6 +10,8 @@ local M = {
     { "<leader>gw", function() require("worktrees").pick() end, desc = "Switch worktree" },
     { "<leader>gW", function() require("worktrees").pick("tab") end, desc = "Open worktree in tab" },
     { "<leader>gD", function() require("worktrees").pick("diff") end, desc = "Diff file against worktree" },
+    { "<leader>gx", function() require("worktrees").pick("remove") end, desc = "Remove worktree" },
+    { "<leader>gX", function() require("worktrees").cleanup() end, desc = "Clean up merged worktrees" },
   },
   opts = {
     -- Save the session of the worktree being left, and restore the one being
@@ -19,6 +21,14 @@ local M = {
     end,
     on_enter = function()
       return require("auto-session").auto_restore_session()
+    end,
+    on_remove = function(wt)
+      local as = require("auto-session")
+      local lib = require("auto-session.lib")
+      local path = as.get_root_dir() .. lib.escape_session_name(wt.path) .. ".vim"
+      if vim.fn.filereadable(path) == 1 then
+        as.delete_session(wt.path)
+      end
     end,
   },
 }

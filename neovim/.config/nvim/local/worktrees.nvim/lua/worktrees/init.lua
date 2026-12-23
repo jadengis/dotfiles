@@ -1,8 +1,10 @@
--- worktrees.nvim: jump between the git worktrees of a repository.
+-- worktrees.nvim: jump between and clean up the git worktrees of a repository.
 --
---   switch: re-root the whole editor in another worktree, reopening your files there
---   tab:    open another worktree in a new tab (:tcd), leaving everything else alone
---   diff:   diff the current file against its copy in another worktree
+--   switch:  re-root the whole editor in another worktree, reopening your files there
+--   tab:     open another worktree in a new tab (:tcd), leaving everything else alone
+--   diff:    diff the current file against its copy in another worktree
+--   remove:  remove a worktree (switching away first if it is current)
+--   cleanup: remove worktrees already merged into the default/base branch
 --
 -- Worktrees are picked with vim.ui.select, so any picker that replaces it works.
 local git = require "worktrees.git"
@@ -17,9 +19,12 @@ local M = {}
 
 ---@class worktrees.Config
 ---@field tags { pattern: string, name: string }[] Label worktrees whose path matches a Lua pattern
----@field lsp_cleanup boolean After a switch, stop language servers rooted in the old worktree that have no buffers left
+---@field lsp_cleanup boolean After a switch or removal, stop language servers rooted in the old worktree that have no buffers left
+---@field base_branch? string Branch/ref to check merges against in cleanup() (nil auto-detects the default branch)
+---@field delete_branch boolean Delete a worktree's local branch when removing/cleaning it up
 ---@field on_leave? fun(ev: worktrees.SwitchEvent) Called before the old worktree's buffers are closed (cwd is still the old one)
 ---@field on_enter? fun(ev: worktrees.SwitchEvent): boolean? Called after the cd. Return true if you restored the editor yourself (e.g. a session), so the open files are not reopened
+---@field on_remove? fun(wt: worktrees.Worktree) Called after a worktree has been removed
 M.config = {
   tags = {
     { pattern = "/%.claude/worktrees/", name = "claude" },
@@ -29,8 +34,11 @@ M.config = {
     { pattern = "/%.grok/", name = "grok" },
   },
   lsp_cleanup = true,
+  base_branch = nil,
+  delete_branch = true,
   on_leave = nil,
   on_enter = nil,
+  on_remove = nil,
 }
 
 ---@param opts? worktrees.Config
@@ -141,10 +149,11 @@ local function resolve(target, list)
   end
 end
 
---- Resolve `target` to a worktree other than the current one, or notify why not.
+--- Resolve `target` to a worktree, or notify why not.
 ---@param target string|worktrees.Worktree
+---@param allow_prunable? boolean
 ---@return worktrees.Context?, worktrees.Worktree?
-local function target_of(target)
+local function target_of(target, allow_prunable)
   local ctx = context()
   if not ctx then
     return nil
@@ -158,7 +167,7 @@ local function target_of(target)
     notify("That is the bare repository, not a worktree", vim.log.levels.WARN)
     return nil
   end
-  if to.prunable then
+  if to.prunable and not allow_prunable then
     notify(("%s no longer exists on disk (run `git worktree prune`)"):format(to.path), vim.log.levels.WARN)
     return nil
   end
@@ -335,6 +344,413 @@ function M.diff(target)
   return true
 end
 
+--- Listed buffers belonging to `wt`, separated into all buffers and modified relative paths.
+---@param wt worktrees.Worktree
+---@param list worktrees.Worktree[]
+---@return integer[] bufs, string[] modified
+local function worktree_buffers(wt, list)
+  local bufs, modified = {}, {}
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    local path = vim.bo[buf].buflisted and buf_path(buf)
+    if path and git.owner(path, list) == wt then
+      table.insert(bufs, buf)
+      if vim.bo[buf].modified then
+        table.insert(modified, assert(git.relpath(wt.path, path)))
+      end
+    end
+  end
+  return bufs, modified
+end
+
+--- Pick a surviving worktree not in `excluding`, preferring the main worktree.
+---@param list worktrees.Worktree[]
+---@param excluding table<string, boolean>
+---@return worktrees.Worktree?
+local function fallback_worktree(list, excluding)
+  local alt
+  for _, wt in ipairs(list) do
+    if not wt.bare and not wt.prunable and not excluding[wt.path] then
+      if wt.main then
+        return wt
+      end
+      alt = alt or wt
+    end
+  end
+  return alt
+end
+
+--- Directory from which to run git worktree commands while removing `excluding`.
+---@param list worktrees.Worktree[]
+---@param excluding table<string, boolean>
+---@param default_cwd string
+---@return string
+local function repo_cwd(list, excluding, default_cwd)
+  local fb = fallback_worktree(list, excluding)
+  if fb then
+    return fb.path
+  end
+  for _, wt in ipairs(list) do
+    if wt.bare and not excluding[wt.path] then
+      return wt.path
+    end
+  end
+  return default_cwd
+end
+
+--- Detach tabs, buffers, and idle LSP clients from `wt` before removing it.
+---@param wt worktrees.Worktree
+---@param list worktrees.Worktree[]
+---@param fallback? worktrees.Worktree
+local function detach_worktree(wt, list, fallback)
+  if fallback then
+    for _, tab in ipairs(vim.api.nvim_list_tabpages()) do
+      local tabnr = vim.api.nvim_tabpage_get_number(tab)
+      local tcwd = git.realpath(vim.fn.getcwd(-1, tabnr))
+      if git.owner(tcwd, list) == wt then
+        vim.api.nvim_win_call(vim.api.nvim_tabpage_get_win(tab), function()
+          vim.cmd.tcd(vim.fn.fnameescape(fallback.path))
+        end)
+      end
+    end
+  end
+  local bufs = worktree_buffers(wt, list)
+  for _, buf in ipairs(bufs) do
+    if not vim.bo[buf].modified then
+      pcall(vim.api.nvim_buf_delete, buf, {})
+    end
+  end
+  if M.config.lsp_cleanup then
+    vim.schedule(function()
+      stop_idle_clients(wt, list)
+    end)
+  end
+end
+
+--- Remove a single resolved worktree without prompting or notifying.
+---@param wt worktrees.Worktree
+---@param ctx worktrees.Context
+---@param opts { force?: boolean, delete_branch?: boolean, force_branch?: boolean, excluding?: table<string, boolean> }
+---@return boolean ok, string? err, { branch_deleted: boolean, branch_err?: string }? info
+local function remove_one(wt, ctx, opts)
+  if wt.bare or wt.main then
+    return false, "Cannot remove the main worktree"
+  end
+  if wt.locked and not opts.force then
+    return false, "Worktree is locked"
+  end
+  if not wt.prunable then
+    local _, modified = worktree_buffers(wt, ctx.list)
+    if #modified > 0 then
+      return false, "Unsaved changes: " .. table.concat(modified, ", ")
+    end
+  end
+
+  local excluding = opts.excluding or { [wt.path] = true }
+  local fallback = fallback_worktree(ctx.list, excluding)
+  if wt.current then
+    if not fallback then
+      return false, "No other worktree to switch to"
+    end
+    if not M.switch(fallback) then
+      return false, "Could not switch away from " .. display(wt)
+    end
+    wt.current = false
+  end
+
+  if not wt.prunable then
+    detach_worktree(wt, ctx.list, fallback)
+  end
+
+  local cwd = repo_cwd(ctx.list, excluding, ctx.cwd)
+  local ok, err
+  if wt.prunable then
+    ok, err = git.prune(cwd)
+  else
+    ok, err = git.remove(wt.path, opts.force, wt.locked ~= nil, cwd)
+  end
+  if not ok then
+    return false, err or "Failed to remove worktree"
+  end
+
+  local branch_deleted, branch_err = false, nil
+  if wt.branch and opts.delete_branch then
+    branch_deleted, branch_err = git.delete_branch(wt.branch, opts.force or opts.force_branch, cwd)
+  end
+
+  if M.config.on_remove then
+    local hook_ok, hook_err = pcall(M.config.on_remove, wt)
+    if not hook_ok then
+      notify("on_remove failed: " .. tostring(hook_err), vim.log.levels.ERROR)
+    end
+  end
+
+  return true, nil, { branch_deleted = branch_deleted, branch_err = branch_err }
+end
+
+---@class worktrees.RemoveOpts
+---@field force? boolean Force removal even if dirty or locked, and force-delete the branch
+---@field delete_branch? boolean Delete the local branch after removing the worktree (defaults to config.delete_branch)
+---@field force_branch? boolean Use `git branch -D` when deleting the branch
+---@field confirm? boolean Ask for confirmation before removing (default false)
+
+--- Remove a worktree (and optionally its local branch). Switches to the main
+--- worktree first if `target` is the current worktree.
+---@param target string|worktrees.Worktree Path, branch or directory name
+---@param opts? worktrees.RemoveOpts
+---@return boolean removed
+function M.remove(target, opts)
+  opts = opts or {}
+  local ctx, to = target_of(target, true)
+  if not ctx or not to then
+    return false
+  end
+  if to.main then
+    notify("Cannot remove the main worktree", vim.log.levels.WARN)
+    return false
+  end
+  if to.locked and not opts.force then
+    notify(("%s is locked (use force to remove)"):format(display(to)), vim.log.levels.WARN)
+    return false
+  end
+  if not to.prunable then
+    local _, modified = worktree_buffers(to, ctx.list)
+    if #modified > 0 then
+      notify("Unsaved changes, not removing:\n  " .. table.concat(modified, "\n  "), vim.log.levels.WARN)
+      return false
+    end
+  end
+  if opts.confirm then
+    local label = display(to)
+    local path = vim.fn.fnamemodify(to.path, ":~")
+    local verb = to.prunable and "Prune" or (opts.force and "Force remove" or "Remove")
+    local msg = ("%s worktree %s (%s)?"):format(verb, label, path)
+    if vim.fn.confirm(msg, "&Remove\n&Cancel", 2) ~= 1 then
+      return false
+    end
+  end
+
+  local delete_branch = opts.delete_branch
+  if delete_branch == nil then
+    delete_branch = M.config.delete_branch
+  end
+
+  local ok, err, info = remove_one(to, ctx, {
+    force = opts.force,
+    delete_branch = delete_branch,
+    force_branch = opts.force_branch,
+  })
+  if not ok then
+    notify(("Failed to remove %s: %s"):format(display(to), err or "unknown error"), vim.log.levels.WARN)
+    return false
+  end
+
+  local label = display(to)
+  if to.prunable then
+    if info and info.branch_deleted then
+      notify(("Pruned worktree %s and deleted branch %s"):format(label, to.branch))
+    else
+      notify("Pruned worktree " .. label)
+    end
+  elseif info and info.branch_deleted then
+    notify(("Removed worktree %s and branch %s"):format(label, to.branch))
+  elseif to.branch and delete_branch then
+    notify(("Removed worktree %s (kept unmerged branch %s)"):format(label, to.branch))
+  else
+    notify("Removed worktree " .. label)
+  end
+  return true
+end
+
+---@class worktrees.MergedResult
+---@field base string Display name of the base branch/ref used
+---@field removable worktrees.Worktree[] Clean merged or prunable worktrees safe to remove
+---@field skipped { worktree: worktrees.Worktree, reason: string }[] Merged worktrees skipped for safety
+
+--- Inspect non-main worktrees and classify which are merged (or prunable) and
+--- safe to remove versus skipped (locked, dirty, or unsaved buffers).
+---@param opts? { base?: string }
+---@return worktrees.MergedResult?
+function M.merged(opts)
+  opts = opts or {}
+  local ctx = context()
+  if not ctx then
+    return nil
+  end
+  local base, err = git.resolve_base(opts.base or M.config.base_branch, ctx.list, ctx.cwd)
+  if not base then
+    notify(err or "Could not determine base branch", vim.log.levels.WARN)
+    return nil
+  end
+
+  local base_branch = (base.name:gsub("^origin/", ""))
+  local removable, skipped = {}, {}
+  for _, wt in ipairs(ctx.list) do
+    if not wt.bare and not wt.main and wt.branch ~= base.name and wt.branch ~= base_branch then
+      if wt.prunable then
+        wt.merged = git.merge_status(wt.head, base.refs, ctx.cwd)
+        table.insert(removable, wt)
+      else
+        local status = git.merge_status(wt.head, base.refs, ctx.cwd)
+        if status then
+          wt.merged = status
+          if wt.locked then
+            table.insert(skipped, { worktree = wt, reason = "locked" })
+          elseif #select(2, worktree_buffers(wt, ctx.list)) > 0 then
+            table.insert(skipped, { worktree = wt, reason = "unsaved buffers" })
+          elseif git.is_dirty(wt.path) then
+            table.insert(skipped, { worktree = wt, reason = "uncommitted changes" })
+          else
+            table.insert(removable, wt)
+          end
+        end
+      end
+    end
+  end
+  git.add_ages(removable, ctx.cwd)
+  return { base = base.name, removable = removable, skipped = skipped }
+end
+
+---@class worktrees.CleanupOpts
+---@field base? string Base branch/ref to check merges against (defaults to config.base_branch or default branch)
+---@field confirm? boolean Ask before removing (default true)
+---@field delete_branch? boolean Delete merged local branches (defaults to config.delete_branch)
+
+---@class worktrees.CleanupResult
+---@field removed worktrees.Worktree[]
+---@field skipped { worktree: worktrees.Worktree, reason: string }[]
+---@field failed { worktree: worktrees.Worktree, err: string }[]
+
+--- Clean up worktrees that are already merged into the base branch (and any
+--- prunable worktrees whose directories are already gone).
+---@param opts? worktrees.CleanupOpts
+---@return worktrees.CleanupResult?
+function M.cleanup(opts)
+  opts = opts or {}
+  local scan = M.merged { base = opts.base }
+  if not scan then
+    return nil
+  end
+  local removable, skipped = scan.removable, scan.skipped
+
+  local function skipped_summary()
+    return table.concat(
+      vim.tbl_map(function(s)
+        return ("%s (%s)"):format(display(s.worktree), s.reason)
+      end, skipped),
+      ", "
+    )
+  end
+
+  if #removable == 0 then
+    if #skipped > 0 then
+      notify(
+        ("No clean merged worktrees to remove (base: %s). Skipped: %s"):format(scan.base, skipped_summary()),
+        vim.log.levels.INFO
+      )
+    else
+      notify(("No merged worktrees to clean up (base: %s)"):format(scan.base), vim.log.levels.INFO)
+    end
+    return { removed = {}, skipped = skipped, failed = {} }
+  end
+
+  local delete_branch = opts.delete_branch
+  if delete_branch == nil then
+    delete_branch = M.config.delete_branch
+  end
+
+  local function execute(targets)
+    local ctx = context()
+    if not ctx then
+      return { removed = {}, skipped = skipped, failed = {} }
+    end
+    local excluding = {}
+    for _, wt in ipairs(targets) do
+      excluding[wt.path] = true
+    end
+    local removed, failed = {}, {}
+    for _, wt in ipairs(targets) do
+      local live = resolve(wt, ctx.list) or wt
+      live.merged = wt.merged
+      local ok, err = remove_one(live, ctx, {
+        delete_branch = delete_branch and live.branch ~= nil and live.merged ~= nil,
+        force_branch = live.merged ~= nil,
+        excluding = excluding,
+      })
+      if ok then
+        table.insert(removed, live)
+      else
+        table.insert(failed, { worktree = live, err = err or "unknown error" })
+      end
+    end
+
+    local lines = {}
+    if #removed > 0 then
+      local names = vim.tbl_map(display, removed)
+      table.insert(
+        lines,
+        ("Cleaned up %d worktree%s: %s"):format(#removed, #removed == 1 and "" or "s", table.concat(names, ", "))
+      )
+    end
+    if #skipped > 0 then
+      table.insert(lines, "Skipped: " .. skipped_summary())
+    end
+    if #failed > 0 then
+      local errs = vim.tbl_map(function(f)
+        return ("%s (%s)"):format(display(f.worktree), f.err)
+      end, failed)
+      table.insert(lines, "Failed: " .. table.concat(errs, ", "))
+    end
+    if #lines > 0 then
+      notify(table.concat(lines, "\n"), #failed > 0 and vim.log.levels.WARN or vim.log.levels.INFO)
+    end
+    return { removed = removed, skipped = skipped, failed = failed }
+  end
+
+  if opts.confirm == false then
+    return execute(removable)
+  end
+
+  local fmt = M.formatter(removable)
+  local lines = {
+    ("Clean up %d merged worktree%s (base: %s)?"):format(
+      #removable,
+      #removable == 1 and "" or "s",
+      scan.base
+    ),
+  }
+  for _, wt in ipairs(removable) do
+    table.insert(lines, "  " .. fmt(wt))
+  end
+  if #skipped > 0 then
+    table.insert(lines, ("Skipped %d: %s"):format(#skipped, skipped_summary()))
+  end
+  local msg = table.concat(lines, "\n")
+
+  if #removable == 1 then
+    if vim.fn.confirm(msg, "&Remove\n&Cancel", 2) == 1 then
+      return execute(removable)
+    end
+    return { removed = {}, skipped = skipped, failed = {} }
+  end
+
+  local choice = vim.fn.confirm(msg, "&Remove all\n&Pick\n&Cancel", 3)
+  if choice == 1 then
+    return execute(removable)
+  elseif choice == 2 then
+    vim.ui.select(removable, {
+      prompt = ("Remove merged worktree (base: %s)"):format(scan.base),
+      kind = "worktree",
+      format_item = fmt,
+    }, function(wt)
+      if wt then
+        execute { wt }
+      end
+    end)
+    return nil
+  end
+  return { removed = {}, skipped = skipped, failed = {} }
+end
+
 --- The repository's worktrees (bare entries excluded), marked with `current` and `tag`.
 ---@return worktrees.Worktree[]
 function M.list()
@@ -374,6 +790,9 @@ function M.formatter(list)
       table.insert(parts, pad(wt.age or "", width.age))
     end
     table.insert(parts, vim.fn.fnamemodify(wt.path, ":~"))
+    if wt.merged then
+      table.insert(parts, "[" .. wt.merged .. "]")
+    end
     if wt.locked then
       table.insert(parts, "[locked]")
     end
@@ -388,11 +807,13 @@ local prompts = {
   switch = "Switch to worktree",
   tab = "Open worktree in tab",
   diff = "Diff file against worktree",
+  remove = "Remove worktree",
 }
 
 --- Pick a worktree with vim.ui.select and run an action on it.
----@param action? "switch"|"tab"|"diff" (default "switch")
-function M.pick(action)
+---@param action? "switch"|"tab"|"diff"|"remove" (default "switch")
+---@param opts? table Options forwarded to the action (e.g. `{ force = true }` for `"remove"`)
+function M.pick(action, opts)
   action = action or "switch"
   assert(prompts[action], "unknown action: " .. tostring(action))
   local ctx = context()
@@ -400,8 +821,12 @@ function M.pick(action)
     return
   end
   local items = vim.tbl_filter(function(wt)
-    return not wt.bare
+    return not wt.bare and not (action == "remove" and wt.main)
   end, ctx.list)
+  if #items == 0 then
+    notify(action == "remove" and "No removable worktrees" or "No worktrees found", vim.log.levels.INFO)
+    return
+  end
   git.add_ages(items, ctx.cwd)
   vim.ui.select(items, {
     prompt = prompts[action],
@@ -409,13 +834,16 @@ function M.pick(action)
     format_item = M.formatter(items),
   }, function(wt)
     if wt then
-      M[action](wt)
+      if action == "remove" then
+        M.remove(wt, vim.tbl_extend("keep", opts or {}, { confirm = true }))
+      else
+        M[action](wt)
+      end
     end
   end)
 end
 
-M.actions = vim.tbl_keys(prompts)
-table.sort(M.actions)
+M.actions = { "cleanup", "diff", "remove", "switch", "tab" }
 
 --- Completion for :Worktree: actions first, then branches and directory names.
 ---@param arglead string
@@ -425,18 +853,25 @@ table.sort(M.actions)
 function M.complete(arglead, cmdline, cursorpos)
   local before = vim.split(vim.trim(cmdline:sub(1, cursorpos - #arglead)), "%s+")
   local candidates = {}
+  local action = before[2]
   if #before == 1 then
     vim.list_extend(candidates, M.actions)
-  elseif not (#before == 2 and prompts[before[2]]) then
+  elseif not (#before == 2 and vim.tbl_contains(M.actions, action)) then
     return {}
   end
   local ctx = context()
-  for _, wt in ipairs(ctx and ctx.list or {}) do
-    if not wt.bare then
-      if wt.branch then
-        table.insert(candidates, wt.branch)
+  if #before == 2 and action == "cleanup" then
+    if ctx then
+      vim.list_extend(candidates, git.branches(ctx.cwd))
+    end
+  else
+    for _, wt in ipairs(ctx and ctx.list or {}) do
+      if not wt.bare and not (action == "remove" and wt.main) then
+        if wt.branch then
+          table.insert(candidates, wt.branch)
+        end
+        table.insert(candidates, vim.fs.basename(wt.path))
       end
-      table.insert(candidates, vim.fs.basename(wt.path))
     end
   end
   local seen = {}

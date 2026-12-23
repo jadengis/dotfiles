@@ -324,12 +324,290 @@ end
 
 T[":Worktree"]["completes actions and worktrees"] = function()
   local all = child.fn.getcompletion("Worktree ", "cmdline")
-  for _, want in ipairs { "diff", "switch", "tab", "main", "claude/feat", "feat", "sibling", "repo-sibling" } do
+  for _, want in ipairs {
+    "cleanup",
+    "diff",
+    "remove",
+    "switch",
+    "tab",
+    "main",
+    "claude/feat",
+    "feat",
+    "sibling",
+    "repo-sibling",
+  } do
     eq(vim.tbl_contains(all, want), true)
   end
-  eq(child.fn.getcompletion("Worktree cl", "cmdline"), { "claude/feat" })
+  eq(child.fn.getcompletion("Worktree cl", "cmdline"), { "cleanup", "claude/feat" })
+  eq(child.fn.getcompletion("Worktree cla", "cmdline"), { "claude/feat" })
   eq(vim.tbl_contains(child.fn.getcompletion("Worktree tab ", "cmdline"), "tab"), false)
+  eq(vim.tbl_contains(child.fn.getcompletion("Worktree remove ", "cmdline"), "main"), false)
+  eq(vim.tbl_contains(child.fn.getcompletion("Worktree remove ", "cmdline"), "sibling"), true)
+  eq(vim.tbl_contains(child.fn.getcompletion("Worktree cleanup ", "cmdline"), "main"), true)
   eq(child.fn.getcompletion("Worktree tab main ", "cmdline"), {})
+end
+
+local function has_branch(dir, name)
+  local res = vim.system(
+    { "git", "-C", dir, "show-ref", "--verify", "--quiet", "refs/heads/" .. name },
+    { env = GIT_ENV }
+  ):wait()
+  return res.code == 0
+end
+
+T["remove()"] = MiniTest.new_set()
+
+T["remove()"]["removes a clean worktree, deletes its merged branch, and calls on_remove"] = function()
+  child.lua [[
+    _G.removed = {}
+    require("worktrees").setup({
+      on_remove = function(wt) table.insert(_G.removed, wt.path) end,
+    })
+  ]]
+  eq(child.lua "return require('worktrees').remove('claude/feat')", true)
+  eq(vim.uv.fs_stat(r.nested), nil)
+  eq(has_branch(r.main, "claude/feat"), false)
+  eq(child.lua_get "_G.removed", { r.nested })
+end
+
+T["remove()"]["keeps an unmerged branch unless forced"] = function()
+  write(r.nested .. "/unmerged.txt", { "wip" })
+  git(r.nested, "add", ".")
+  git(r.nested, "commit", "-q", "-m", "wip")
+
+  eq(child.lua "return require('worktrees').remove('claude/feat')", true)
+  eq(vim.uv.fs_stat(r.nested), nil)
+  eq(has_branch(r.main, "claude/feat"), true)
+
+  -- With force = true, dirty worktree and unmerged branch are both removed
+  write(r.sibling .. "/unmerged.txt", { "wip" })
+  git(r.sibling, "add", ".")
+  git(r.sibling, "commit", "-q", "-m", "wip")
+  write(r.sibling .. "/dirty.txt", { "untracked" })
+
+  eq(child.lua "return require('worktrees').remove('sibling')", false)
+  MiniTest.expect.no_equality(vim.uv.fs_stat(r.sibling), nil)
+
+  eq(child.lua "return require('worktrees').remove('sibling', { force = true })", true)
+  eq(vim.uv.fs_stat(r.sibling), nil)
+  eq(has_branch(r.main, "sibling"), false)
+end
+
+T["remove()"]["refuses main, locked, and unsaved worktrees"] = function()
+  eq(child.lua "return require('worktrees').remove('main')", false)
+
+  git(r.main, "worktree", "lock", r.nested)
+  eq(child.lua "return require('worktrees').remove('claude/feat')", false)
+  eq(child.lua "return require('worktrees').remove('claude/feat', { force = true })", true)
+  eq(vim.uv.fs_stat(r.nested), nil)
+
+  -- unsaved buffer in sibling prevents removal
+  child.cmd("edit " .. r.sibling .. "/a.txt")
+  child.api.nvim_buf_set_lines(0, 0, 1, false, { "unsaved" })
+  eq(child.lua "return require('worktrees').remove('sibling')", false)
+  MiniTest.expect.no_equality(vim.uv.fs_stat(r.sibling), nil)
+end
+
+T["remove()"]["switches to main when removing the current worktree and detaches tabs"] = function()
+  child.cmd "edit a.txt"
+  git(r.sibling, "checkout", "--", "a.txt")
+  child.lua "require('worktrees').switch('sibling')"
+  eq(child.fn.getcwd(), r.sibling)
+
+  -- Removing current worktree switches back to main
+  eq(child.lua "return require('worktrees').remove('sibling')", true)
+  eq(child.fn.getcwd(), r.main)
+  eq(vim.uv.fs_stat(r.sibling), nil)
+
+  -- Open another worktree in tab 2 (with an outside file so tab 2 stays open)
+  child.lua "require('worktrees').tab('claude/feat')"
+  child.cmd("vsplit " .. r.base .. "/outside.txt")
+  eq(child.fn.getcwd(-1, 2), r.nested)
+  child.cmd "tabfirst"
+
+  -- Removing worktree open in tab 2 resets tab 2's cwd to main and closes its buffer
+  eq(child.lua "return require('worktrees').remove('claude/feat')", true)
+  eq(child.fn.getcwd(-1, 2), r.main)
+  eq(vim.tbl_contains(listed(), r.nested .. "/a.txt"), false)
+  eq(vim.uv.fs_stat(r.nested), nil)
+end
+
+T["remove()"]["prunes a prunable worktree"] = function()
+  vim.fn.delete(r.nested, "rf")
+  eq(child.lua "return require('worktrees').remove('claude/feat')", true)
+  eq(has_branch(r.main, "claude/feat"), false)
+  local branches = vim.tbl_map(function(wt) return wt.branch end, child.lua "return require('worktrees').list()")
+  eq(vim.tbl_contains(branches, "claude/feat"), false)
+end
+
+T["cleanup()"] = MiniTest.new_set()
+
+T["cleanup()"]["removes regular, rebased, squash-merged, and prunable worktrees while keeping unmerged and dirty"] = function()
+  -- Make sibling clean with an unmerged commit
+  git(r.sibling, "add", ".")
+  git(r.sibling, "commit", "-q", "-m", "unmerged work")
+
+  -- 1. Regular merge commit into main
+  local wt_merged = r.base .. "/wt-merged"
+  git(r.main, "worktree", "add", "-q", "-b", "feat/merged", wt_merged)
+  write(wt_merged .. "/m.txt", { "merged" })
+  git(wt_merged, "add", ".")
+  git(wt_merged, "commit", "-q", "-m", "merged work")
+  git(r.main, "merge", "-q", "--no-ff", "feat/merged", "-m", "merge feat/merged")
+
+  -- 2. Squash-merged branch (multiple commits squashed onto main after intervening commit)
+  local wt_squashed = r.base .. "/wt-squashed"
+  git(r.main, "worktree", "add", "-q", "-b", "feat/squashed", wt_squashed)
+  write(wt_squashed .. "/sq.txt", { "one" })
+  git(wt_squashed, "add", ".")
+  git(wt_squashed, "commit", "-q", "-m", "sq1")
+  write(wt_squashed .. "/sq.txt", { "one", "two" })
+  git(wt_squashed, "add", ".")
+  git(wt_squashed, "commit", "-q", "-m", "sq2")
+  write(r.main .. "/intervening.txt", { "main moved" })
+  git(r.main, "add", "intervening.txt")
+  git(r.main, "commit", "-q", "-m", "intervening")
+  git(r.main, "merge", "-q", "--squash", "feat/squashed")
+  git(r.main, "commit", "-q", "-m", "squash feat/squashed")
+
+  -- 3. Rebased (cherry-picked) branch
+  local wt_rebased = r.base .. "/wt-rebased"
+  git(r.main, "worktree", "add", "-q", "-b", "feat/rebased", wt_rebased)
+  write(wt_rebased .. "/rb.txt", { "rebased" })
+  git(wt_rebased, "add", ".")
+  git(wt_rebased, "commit", "-q", "-m", "rb1")
+  git(r.main, "cherry-pick", "feat/rebased")
+
+  -- 4. Merged but dirty worktree -> must be skipped
+  local wt_dirty = r.base .. "/wt-dirty"
+  git(r.main, "worktree", "add", "-q", "-b", "feat/dirty", wt_dirty)
+  write(wt_dirty .. "/untracked.txt", { "keep me" })
+
+  -- 5. Merged but locked worktree -> must be skipped
+  local wt_locked = r.base .. "/wt-locked"
+  git(r.main, "worktree", "add", "-q", "-b", "feat/locked", wt_locked)
+  git(r.main, "worktree", "lock", wt_locked)
+
+  -- 6. Prunable unmerged worktree -> pruned, but unmerged branch kept
+  local wt_prunable = r.base .. "/wt-prunable"
+  git(r.main, "worktree", "add", "-q", "-b", "feat/prunable-unmerged", wt_prunable)
+  write(wt_prunable .. "/p.txt", { "unmerged" })
+  git(wt_prunable, "add", ".")
+  git(wt_prunable, "commit", "-q", "-m", "unmerged before rm")
+  vim.fn.delete(wt_prunable, "rf")
+
+  local res = child.lua "return require('worktrees').cleanup({ confirm = false })"
+  local removed_branches = vim.tbl_map(function(wt) return wt.branch end, res.removed)
+  table.sort(removed_branches)
+  eq(removed_branches, { "claude/feat", "feat/merged", "feat/prunable-unmerged", "feat/rebased", "feat/squashed" })
+  eq(#res.failed, 0)
+
+  local skipped = {}
+  for _, s in ipairs(res.skipped) do
+    skipped[s.worktree.branch] = s.reason
+  end
+  eq(skipped, { ["feat/dirty"] = "uncommitted changes", ["feat/locked"] = "locked" })
+
+  -- Disk and branch state
+  for _, p in ipairs { r.nested, wt_merged, wt_squashed, wt_rebased } do
+    eq(vim.uv.fs_stat(p), nil)
+  end
+  for _, br in ipairs { "claude/feat", "feat/merged", "feat/rebased", "feat/squashed" } do
+    eq(has_branch(r.main, br), false)
+  end
+  -- Unmerged, dirty, and locked stay intact; prunable unmerged branch is preserved
+  for _, p in ipairs { r.sibling, wt_dirty, wt_locked } do
+    MiniTest.expect.no_equality(vim.uv.fs_stat(p), nil)
+  end
+  eq(has_branch(r.main, "sibling"), true)
+  eq(has_branch(r.main, "feat/prunable-unmerged"), true)
+end
+
+T["cleanup()"]["detects merges against origin/main even when local main is behind"] = function()
+  local origin = r.base .. "/origin.git"
+  git(r.base, "init", "-q", "--bare", origin)
+  git(r.main, "remote", "add", "origin", origin)
+  git(r.main, "push", "-q", "-u", "origin", "main")
+  git(r.main, "remote", "set-head", "origin", "main")
+
+  -- Commit in claude/feat and push it directly to origin/main (local main stays behind)
+  write(r.nested .. "/remote.txt", { "pushed" })
+  git(r.nested, "add", ".")
+  git(r.nested, "commit", "-q", "-m", "merged on remote")
+  git(r.nested, "push", "-q", "origin", "claude/feat:main")
+  git(r.main, "fetch", "-q", "origin")
+
+  -- Make sibling unmerged so only claude/feat is merged
+  git(r.sibling, "add", ".")
+  git(r.sibling, "commit", "-q", "-m", "local wip")
+
+  local scan = child.lua "return require('worktrees').merged()"
+  eq(scan.base, "main")
+  eq(#scan.removable, 1)
+  eq(scan.removable[1].branch, "claude/feat")
+end
+
+T["cleanup()"]["switches to main when the current worktree is cleaned up"] = function()
+  git(r.sibling, "add", ".")
+  git(r.sibling, "commit", "-q", "-m", "wip")
+  child.lua "require('worktrees').switch('claude/feat')"
+  eq(child.fn.getcwd(), r.nested)
+
+  child.cmd "Worktree! cleanup"
+  eq(child.fn.getcwd(), r.main)
+  eq(vim.uv.fs_stat(r.nested), nil)
+end
+
+T["cleanup()"]["confirms before removing and supports picking one"] = function()
+  -- Make sibling clean and merged too so there are 2 removable worktrees
+  git(r.sibling, "checkout", "--", "a.txt")
+
+  -- Cancel (choice 3) removes nothing
+  child.lua [[
+    vim.fn.confirm = function(msg) _G.confirm_msg = msg return 3 end
+  ]]
+  local res = child.lua "return require('worktrees').cleanup()"
+  eq(#res.removed, 0)
+  MiniTest.expect.no_equality(vim.uv.fs_stat(r.nested), nil)
+  MiniTest.expect.no_equality(vim.uv.fs_stat(r.sibling), nil)
+  MiniTest.expect.no_equality(child.lua_get("_G.confirm_msg"):find("Clean up 2 merged worktrees", 1, true), nil)
+
+  -- Pick (choice 2) lets vim.ui.select choose just one
+  child.lua [[
+    vim.fn.confirm = function() return 2 end
+    vim.ui.select = function(items, _, on_choice)
+      for _, wt in ipairs(items) do
+        if wt.branch == "claude/feat" then return on_choice(wt) end
+      end
+    end
+  ]]
+  child.lua "require('worktrees').cleanup()"
+  eq(vim.uv.fs_stat(r.nested), nil)
+  MiniTest.expect.no_equality(vim.uv.fs_stat(r.sibling), nil)
+end
+
+T["cleanup()"]["respects explicit base branch and delete_branch = false"] = function()
+  git(r.main, "branch", "develop")
+  write(r.nested .. "/dev.txt", { "on dev" })
+  git(r.nested, "add", ".")
+  git(r.nested, "commit", "-q", "-m", "dev feat")
+  -- Merge claude/feat into develop only (not main)
+  local wt_dev = r.base .. "/wt-dev"
+  git(r.main, "worktree", "add", "-q", wt_dev, "develop")
+  git(wt_dev, "merge", "-q", "--no-ff", "claude/feat", "-m", "merge into develop")
+  git(r.sibling, "add", ".")
+  git(r.sibling, "commit", "-q", "-m", "unmerged")
+
+  -- Against main: claude/feat is not merged
+  local scan_main = child.lua "return require('worktrees').merged({ base = 'main' })"
+  eq(#scan_main.removable, 0)
+
+  -- Against develop: claude/feat is merged, develop worktree itself is protected
+  local res = child.lua "return require('worktrees').cleanup({ base = 'develop', confirm = false, delete_branch = false })"
+  eq(vim.tbl_map(function(wt) return wt.branch end, res.removed), { "claude/feat" })
+  eq(vim.uv.fs_stat(r.nested), nil)
+  eq(has_branch(r.main, "claude/feat"), true)
+  MiniTest.expect.no_equality(vim.uv.fs_stat(wt_dev), nil)
 end
 
 return T

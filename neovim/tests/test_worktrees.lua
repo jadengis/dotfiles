@@ -45,10 +45,12 @@ T["keymaps and :Worktree are set up"] = function()
   eq(child.lua_get [[vim.fn.maparg("<leader>gw", "n", false, true).desc]], "Switch worktree")
   eq(child.lua_get [[vim.fn.maparg("<leader>gW", "n", false, true).desc]], "Open worktree in tab")
   eq(child.lua_get [[vim.fn.maparg("<leader>gD", "n", false, true).desc]], "Diff file against worktree")
+  eq(child.lua_get [[vim.fn.maparg("<leader>gx", "n", false, true).desc]], "Remove worktree")
+  eq(child.lua_get [[vim.fn.maparg("<leader>gX", "n", false, true).desc]], "Clean up merged worktrees")
   H.expect_no_errors(child)
 end
 
-T["each worktree keeps its own session"] = function()
+T["each worktree keeps its own session and cleanup removes it"] = function()
   local main, sibling = make_repo()
   -- auto-session never saves/restores without a UI unless told it's a test
   child.setup({ cwd = main, env = { AUTOSESSION_UNIT_TESTING = "1" } })
@@ -68,10 +70,23 @@ T["each worktree keeps its own session"] = function()
   -- the sibling's session comes back (mirroring would have opened a.txt)
   child.cmd "Worktree sibling"
   eq(H.wait(child, ("vim.api.nvim_buf_get_name(0) == %q"):format(sibling .. "/sub/b.txt")), true)
+
+  -- Cleaning up the merged sibling switches back to main and deletes its saved session
+  local session_file = child.lua(
+    [[
+    local as = require("auto-session")
+    local lib = require("auto-session.lib")
+    return as.get_root_dir() .. lib.escape_session_name(...) .. ".vim"
+  ]],
+    { sibling }
+  )
+  eq(vim.fn.filereadable(session_file), 1)
+  child.cmd "Worktree! cleanup"
+  eq(child.fn.getcwd(), main)
+  eq(vim.uv.fs_stat(sibling), nil)
+  eq(vim.fn.filereadable(session_file), 0)
   H.expect_no_errors(child)
 
-  child.cmd "AutoSession delete"
-  child.cmd("cd " .. main)
   child.cmd "AutoSession delete"
 end
 
