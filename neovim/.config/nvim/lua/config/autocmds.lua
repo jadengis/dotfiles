@@ -4,7 +4,7 @@ local group = vim.api.nvim_create_augroup("UserConfig", { clear = true })
 vim.api.nvim_create_autocmd("TextYankPost", {
   group = group,
   callback = function()
-    vim.hl.on_yank()
+    vim.hl.hl_op()
   end,
 })
 
@@ -14,16 +14,5 @@ vim.api.nvim_create_autocmd("FileType", {
   group = group,
   callback = function()
     vim.opt_local.formatoptions:remove { "c", "r", "o" }
-  end,
-})
-
--- Reload files changed outside of neovim (e.g. by AI agents) when the cursor
--- stops moving, a buffer is entered, or the terminal regains focus.
-vim.api.nvim_create_autocmd({ "CursorHold", "CursorHoldI", "FocusGained", "BufEnter" }, {
-  group = group,
-  callback = function()
-    if vim.api.nvim_get_mode().mode ~= "c" then
-      vim.cmd [[checktime]]
-    end
   end,
 })

@@ -65,11 +65,8 @@ local function keymaps(bufnr)
 
   map("n", "gd", vim.lsp.buf.definition, "Goto definition")
   map("n", "gD", vim.lsp.buf.declaration, "Goto declaration")
-  map("n", "gi", vim.lsp.buf.implementation, "Goto implementation")
   map("n", "gl", vim.diagnostic.open_float, "Line diagnostics")
   map("n", "<S-j>", vim.lsp.buf.signature_help, "Signature help")
-  map("n", "<leader>rn", vim.lsp.buf.rename, "Rename symbol")
-  map({ "n", "x" }, "<leader>.", vim.lsp.buf.code_action, "Code action")
   map("n", "<leader>q", vim.diagnostic.setloclist, "Diagnostics to loclist")
 end
 

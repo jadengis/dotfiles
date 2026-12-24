@@ -70,7 +70,7 @@ T["LspAttach sets buffer keymaps"] = function()
 
   local maps = child.lua([[
     local found = {}
-    for _, lhs in ipairs({ "gd", "gD", "gi", "gl", "<S-J>", " rn", " .", " q" }) do
+    for _, lhs in ipairs({ "gd", "gD", "gl", "<S-J>", " q" }) do
       found[lhs] = vim.fn.maparg(lhs, "n", false, true).buffer == 1
     end
     return found

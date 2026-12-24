@@ -13,7 +13,6 @@ local M = {
         { "<leader>d", group = "debug" },
         { "<leader>f", group = "find" },
         { "<leader>g", group = "git" },
-        { "<leader>r", group = "refactor" },
         { "<leader>t", group = "tools" },
         { "<leader>u", group = "toggles" },
         { "gr", group = "lsp" },

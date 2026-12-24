@@ -66,11 +66,11 @@ T["expected keymaps exist"] = function()
     local expected = {
       n = {
         " ff", " fg", " fb", " fh", " fr", " ft", " fs", " fd", " fk", " fu", " f.", " fp",
-        " e", " gg", " gs", " gc", " gd", " gr", " gB",
+        " e", " gg", " gs", " gc", " gd", " gB",
         " tf", " uf", " ua", " uh", " ud", " uw",
         " aa", " ac", " ag", " as", " aq", " ap", " at", " af", " ad", " ar",
         " db", " dc", " ;", " <Space>",
-        "grr", "<S-Q>", "<Esc>", "<C-H>", "<C-L>", "<S-L>", "<S-H>",
+        "grr", "<C-Q>", "<C-S-Q>", "<Esc>", "<C-H>", "<C-L>", "<S-L>", "<S-H>",
       },
       x = { " fw", " aq", " at", " av", " ap" },
     }

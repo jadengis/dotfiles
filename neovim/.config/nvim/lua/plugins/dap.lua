@@ -27,7 +27,7 @@ local M = {
      { "<leader>dl", function() require("dap").run_last() end, desc = "Run Last" },
      { "<leader>du", function() require("dapui").toggle() end, desc = "Toggle UI" },
      { "<leader>dt", "<cmd>DapTerminate<cr>", desc = "Terminate" },
-     { "<leader>?", function() require("dapui").eval(nil, { enter = true }) end, desc = "Evaluate", mode = { "n", "v" } },
+     { "<leader>?", function() require("dapui").eval(nil, { enter = true }) end, desc = "Evaluate", mode = { "n", "x" } },
   }
 }
 

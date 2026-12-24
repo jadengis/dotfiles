@@ -3,8 +3,8 @@ local opts = { silent = true }
 -- Shorten function name
 local keymap = vim.keymap.set
 
---Remap space as leader key
-keymap("", "<Space>", "<Nop>", opts)
+-- Remap space as leader key (Normal and Visual only, not Select mode)
+keymap({ "n", "x" }, "<Space>", "<Nop>", opts)
 vim.g.mapleader = " "
 vim.g.maplocalleader = " "
 
@@ -21,8 +21,13 @@ vim.g.maplocalleader = " "
 keymap("n", "j", "gj", opts)
 keymap("n", "k", "gk", opts)
 
--- Search: <Esc> clears search highlights (<leader><Space> is the smart picker)
-keymap("n", "<Esc>", "<cmd>nohlsearch<cr><Esc>", opts)
+-- Search & multicursor: <Esc> clears search highlights and active multicursors
+keymap(
+  "n",
+  "<Esc>",
+  '<cmd>nohlsearch|call nvim_buf_clear_namespace(0, nvim_create_namespace("nvim.multicursor"), 0, -1)<cr><Esc>',
+  opts
+)
 
 -- Navigate buffers
 keymap("n", "<S-l>", ":bnext<CR>", opts)
@@ -42,21 +47,18 @@ keymap("n", "<A-k>", "<Esc>:m .-2<CR>==gi", opts)
 keymap("i", "<Down>", "<C-o>gj", opts)
 keymap("i", "<Up>", "<C-o>gk", opts)
 
--- Visual --
+-- Visual ("x" excludes Select mode so snippet placeholders can be typed over) --
 -- Respect soft wraps when moving around
-keymap("v", "j", "gj", opts)
-keymap("v", "k", "gk", opts)
+keymap("x", "j", "gj", opts)
+keymap("x", "k", "gk", opts)
 
 -- Stay in indent mode
-keymap("v", "<", "<gv", opts)
-keymap("v", ">", ">gv", opts)
+keymap("x", "<", "<gv", opts)
+keymap("x", ">", ">gv", opts)
 
--- Move text up and down
-keymap("v", "<A-j>", ":m .+1<CR>==", opts)
-keymap("v", "<A-k>", ":m .-2<CR>==", opts)
-keymap("v", "p", '"_dP', opts)
+-- Paste without overwriting the default register
+keymap("x", "p", '"_dP', opts)
 
--- Visual Block --
 -- Move text up and down
 keymap("x", "J", ":move '>+1<CR>gv-gv", opts)
 keymap("x", "K", ":move '<-2<CR>gv-gv", opts)
@@ -82,8 +84,8 @@ if not vim.g.vscode then
   keymap("n", "<C-Right>", ":vertical resize +2<CR>", opts)
 
   -- Buffers
-  -- <S-q> (close buffer, keep window) lives in plugins/snacks.lua
-  keymap("n", "<A-Q>", "<cmd>qa<cr>", { silent = true, desc = "Quit all" })
+  -- <C-q> (close buffer, keep window) lives in plugins/snacks.lua
+  keymap("n", "<C-S-q>", "<cmd>qa<cr>", { silent = true, desc = "Quit all" })
 else
   keymap("n", "<leader><Space>", "<cmd>nohlsearch<cr>", opts)
 

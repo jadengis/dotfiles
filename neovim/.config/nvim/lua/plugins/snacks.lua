@@ -108,9 +108,8 @@ local M = {
 
     -- LSP
     { "grr", function() Snacks.picker.lsp_references() end, nowait = true, desc = "References" },
-    { "<leader>gr", function() Snacks.picker.lsp_references() end, desc = "Find LSP references" },
-    { "]]", function() Snacks.words.jump(vim.v.count1) end, desc = "Next reference", mode = { "n", "t" } },
-    { "[[", function() Snacks.words.jump(-vim.v.count1) end, desc = "Prev reference", mode = { "n", "t" } },
+    { "]]", function() Snacks.words.jump(vim.v.count1) end, desc = "Next reference" },
+    { "[[", function() Snacks.words.jump(-vim.v.count1) end, desc = "Prev reference" },
 
     -- Git
     { "<leader>gg", function() Snacks.lazygit() end, desc = "Lazygit" },
@@ -123,7 +122,7 @@ local M = {
 
     -- Explorer / buffers / misc
     { "<leader>e", function() Snacks.explorer() end, desc = "File explorer" },
-    { "<S-q>", function() Snacks.bufdelete() end, desc = "Close buffer (keep window)" },
+    { "<C-q>", function() Snacks.bufdelete() end, desc = "Close buffer (keep window)" },
     { "<leader>bo", function() Snacks.bufdelete.other() end, desc = "Close other buffers" },
     { "<leader>un", function() Snacks.notifier.hide() end, desc = "Dismiss notifications" },
     { "<leader>x", function() Snacks.scratch() end, desc = "Scratch buffer" },
